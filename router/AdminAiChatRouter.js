@@ -2,27 +2,10 @@ import express from "express";
 import AiSession from "../schema/AiSession.js";
 import AiMessage from "../schema/AiMessage.js";
 import { decrypt } from "../GEMINI_API/securityUtils.js";
+import adminAuth from "../middleware/adminAuth.js";
 import "dotenv/config";
 
 const AdminAiChatRouter = express.Router();
-
-/**
- * Middleware للتحقق من كلمة مرور الأدمن لضمان الأمان.
- * يتم التحقق من كلمة المرور من خلال الـ Headers باسم 'x-admin-password' أو الـ query params 'pass'.
- */
-const adminAuth = (req, res, next) => {
-    const providedPassword = req.headers['x-admin-password'] || req.query.pass;
-    const SECRET_ADMIN_PASS = process.env.ADMIN_AI_PASS;
-
-    if (providedPassword === SECRET_ADMIN_PASS) {
-        next();
-    } else {
-        return res.status(401).json({ 
-            success: false, 
-            message: "Authentication failed. Invalid admin password." 
-        });
-    }
-};
 
 /**
  * @route   GET /admin/ai-chat/sessions
