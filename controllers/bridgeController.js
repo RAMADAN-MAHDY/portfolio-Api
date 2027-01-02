@@ -356,7 +356,16 @@ export const askAgent = async (req, res) => {
 
     // إشعار لحظي لصفحة الأدمن. بنستنى الـtrigger (await) لأن على Vercel الـfunction
     // بتتجمد بعد الرد، فأي طلب مش مستني بيضيع قبل ما يوصل Pusher.
-    await notifyBridge({ type: 'created', role: 'agent', source: bridgeMessage.source, id: String(bridgeMessage._id) });
+    await notifyBridge({
+      type: 'created',
+      role: 'agent',
+      source: bridgeMessage.source,
+      id: String(bridgeMessage._id),
+      // نص الرسالة جوه الحدث نفسه: العميل بيستقبلها لحظي من غير أي طلب زيادة للسيرفر.
+      text: bridgeMessage.text,
+      createdAt: bridgeMessage.createdAt,
+      attachments: bridgeMessage.attachments || []
+    });
 
     res.status(201).json({ message: 'تم حفظ الرسالة.', bridgeMessage });
   } catch (error) {
@@ -488,7 +497,16 @@ export const replyToMessage = async (req, res) => {
     original.status = 'answered';
     await original.save();
 
-    await notifyBridge({ type: 'created', role: 'agent', source: bridgeMessage.source, id: String(bridgeMessage._id) });
+    await notifyBridge({
+      type: 'created',
+      role: 'agent',
+      source: bridgeMessage.source,
+      id: String(bridgeMessage._id),
+      // نص الرسالة جوه الحدث نفسه: العميل بيستقبلها لحظي من غير أي طلب زيادة للسيرفر.
+      text: bridgeMessage.text,
+      createdAt: bridgeMessage.createdAt,
+      attachments: bridgeMessage.attachments || []
+    });
 
     res.status(201).json({ message: 'تم حفظ الرد.', bridgeMessage });
   } catch (error) {
@@ -595,7 +613,15 @@ export const sendMessage = async (req, res) => {
       attachments
     });
 
-    await notifyBridge({ type: 'created', role: 'me', source: bridgeMessage.source, id: String(bridgeMessage._id) });
+    await notifyBridge({
+      type: 'created',
+      role: 'me',
+      source: bridgeMessage.source,
+      id: String(bridgeMessage._id),
+      text: bridgeMessage.text,
+      createdAt: bridgeMessage.createdAt,
+      attachments: bridgeMessage.attachments || []
+    });
 
     res.status(201).json({ message: 'تم إرسال الرسالة.', bridgeMessage });
   } catch (error) {

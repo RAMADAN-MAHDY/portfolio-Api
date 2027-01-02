@@ -16,7 +16,7 @@ import {
   getAttachmentUrlAdmin,
   setupAttachmentCors
 } from '../controllers/bridgeController.js';
-import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
+import bridgeAuth, { bridgeRateLimit, bridgeOrAdminAuth } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
 
 const router = express.Router();
@@ -54,6 +54,6 @@ router.delete('/messages/:id', adminAuth, deleteMessage);
 router.delete('/messages', adminAuth, deleteAllMessages);
 
 // اشتراك Pusher في القناة الخاصة — باسورد الأدمن زي باقي مسارات الصفحة.
-router.post('/pusher/auth', adminAuth, authorizeChannel);
+router.post('/pusher/auth', bridgeOrAdminAuth, authorizeChannel);
 
 export default router;

@@ -72,4 +72,28 @@ const bridgeAuth = (req, res, next) => {
 // الحد بيركب على كل مسارات الوكيل قبل التوكن، عشان المحاولات الغلط نفسها تتحدّ.
 export const bridgeRateLimit = rateLimit;
 
+/**
+ * حماية مسار اشتراك Pusher: بيقبل توكن الـbridge أو باسورد الأدمن.
+ * السبب: الصفحة بتشترك بباسورد الأدمن، وأي برنامج محلي (زي watcher على جهاز رمضان)
+ * معاه التوكن بس ومينفعش نديله باسورد الأدمن. القناة نفسها لسه محصورة في authorizeChannel.
+ */
+export const bridgeOrAdminAuth = (req, res, next) => {
+  const adminPassword = req.headers['x-admin-password'] || req.query.pass;
+  const secretAdminPass = process.env.ADMIN_AI_PASS;
+
+  if (secretAdminPass && adminPassword === secretAdminPass) return next();
+
+  const providedToken = req.headers['x-bridge-token'];
+  const secretToken = process.env.BRIDGE_TOKEN;
+
+  if (!secretToken) {
+    console.error('BRIDGE_TOKEN is not configured on the server.');
+    return res.status(500).json({ message: 'توكن الـbridge غير مسجّل على السيرفر.' });
+  }
+
+  if (providedToken && safeEqual(providedToken, secretToken)) return next();
+
+  return res.status(401).json({ message: 'الاشتراك محتاج توكن الـbridge أو باسورد الأدمن.' });
+};
+
 export default bridgeAuth;
