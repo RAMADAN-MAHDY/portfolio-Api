@@ -6,7 +6,8 @@ import {
   getMessages,
   sendMessage,
   markSeen,
-  deleteMessage
+  deleteMessage,
+  authorizeChannel
 } from '../controllers/bridgeController.js';
 import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
@@ -27,5 +28,8 @@ router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);
 router.delete('/messages/:id', adminAuth, deleteMessage);
+
+// اشتراك Pusher في القناة الخاصة — باسورد الأدمن زي باقي مسارات الصفحة.
+router.post('/pusher/auth', adminAuth, authorizeChannel);
 
 export default router;

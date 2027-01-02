@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import BridgeMessage from '../schema/BridgeMessage.js';
+import { notifyBridge, authorizeBridgeChannel, BRIDGE_CHANNEL } from '../pusher/bridgePusher.js';
 
 // حدود النص متكررة في الـschema كمان، لكن هنا بنرفض الطلب قبل ما نوصل للداتابيز
 // عشان الرد يبقى رسالة عربية واضحة بدل خطأ Validation من Mongoose.
@@ -71,6 +72,10 @@ export const askAgent = async (req, res) => {
       status: 'new',
       replyTo: replyTo || null
     });
+
+    // إشعار لحظي لصفحة الأدمن. بنستنى الـtrigger (await) لأن على Vercel الـfunction
+    // بتتجمد بعد الرد، فأي طلب مش مستني بيضيع قبل ما يوصل Pusher.
+    await notifyBridge({ type: 'created', role: 'agent', id: String(bridgeMessage._id) });
 
     res.status(201).json({ message: 'تم حفظ الرسالة.', bridgeMessage });
   } catch (error) {
@@ -155,6 +160,8 @@ export const replyToMessage = async (req, res) => {
 
     original.status = 'answered';
     await original.save();
+
+    await notifyBridge({ type: 'created', role: 'agent', id: String(bridgeMessage._id) });
 
     res.status(201).json({ message: 'تم حفظ الرد.', bridgeMessage });
   } catch (error) {
@@ -244,6 +251,8 @@ export const sendMessage = async (req, res) => {
       replyTo: replyTo || null
     });
 
+    await notifyBridge({ type: 'created', role: 'me', id: String(bridgeMessage._id) });
+
     res.status(201).json({ message: 'تم إرسال الرسالة.', bridgeMessage });
   } catch (error) {
     console.error('Error sending bridge message from admin:', error);
@@ -292,9 +301,38 @@ export const deleteMessage = async (req, res) => {
     // عشان ما يبقاش فيه رابط ميت في الصفحة. الحذف مش بيمسح الردود نفسها.
     await BridgeMessage.updateMany({ replyTo: bridgeMessage._id }, { $set: { replyTo: null } });
 
+    await notifyBridge({ type: 'deleted', id: String(bridgeMessage._id) });
+
     res.status(200).json({ message: 'تم حذف الرسالة.', bridgeMessage });
   } catch (error) {
     console.error('Error deleting bridge message:', error);
     res.status(500).json({ message: 'فشل حذف الرسالة.' });
+  }
+};
+
+
+// ---------------------------------------------------------------------------
+// اشتراك Pusher في القناة الخاصة — محمي بنفس adminAuth زي باقي مسارات الأدمن.
+// ---------------------------------------------------------------------------
+
+// POST /bridge/pusher/auth — Pusher بينده المسار ده لما الصفحة تحاول تشترك في
+// private-bridge-admin، وبنرجّع التوقيع لو الباسورد صح. القناة واحدة بالاسم،
+// فأي قناة تانية بترفض عشان محدش يشترك في قنوات تانية بالتوكن ده.
+export const authorizeChannel = (req, res) => {
+  try {
+    const { socket_id: socketId, channel_name: channelName } = req.body || {};
+
+    if (!socketId || !channelName) {
+      return res.status(400).json({ message: 'socket_id و channel_name مطلوبين.' });
+    }
+
+    if (channelName !== BRIDGE_CHANNEL) {
+      return res.status(403).json({ message: 'القناة غير مسموحة.' });
+    }
+
+    res.status(200).json(authorizeBridgeChannel(socketId, channelName));
+  } catch (error) {
+    console.error('Error authorizing bridge channel:', error);
+    res.status(500).json({ message: 'فشل التحقق من اشتراك القناة.' });
   }
 };
