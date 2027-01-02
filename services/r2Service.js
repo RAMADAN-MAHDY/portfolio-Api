@@ -23,10 +23,12 @@ const s3Client = new S3Client({
   },
 });
 
-const uploadFile = async (fileBuffer, fileName, contentType, folder = '') => {
+// bucketName اختياري زي getPreSignedUrlForUpload: مرفقات الجسر ليها باكِت
+// (أو بادئة) مختلفة، وباقي الاستخدامات القديمة بتفضل على R2_BUCKET_NAME.
+const uploadFile = async (fileBuffer, fileName, contentType, folder = '', bucketName = R2_BUCKET_NAME) => {
   const key = folder ? `${folder}/${fileName}` : fileName;
   const uploadParams = {
-    Bucket: R2_BUCKET_NAME,
+    Bucket: bucketName,
     Key: key,
     Body: fileBuffer,
     ContentType: contentType,

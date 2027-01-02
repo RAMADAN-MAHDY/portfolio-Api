@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import BridgeMessage from '../schema/BridgeMessage.js';
 import { notifyBridge, authorizeBridgeChannel, BRIDGE_CHANNEL } from '../pusher/bridgePusher.js';
 import {
+  uploadFile,
   getPreSignedUrlForUpload,
   getPreSignedUrlForDownload,
   headFile,
@@ -76,6 +77,10 @@ const BRIDGE_KEY_PREFIX = process.env.R2_BRIDGE_BUCKET ? '' : 'switch/';
 const MAX_ATTACHMENTS_PER_MESSAGE = 5;
 const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const PRESIGN_EXPIRES_SECONDS = 3600;
+// سقف الرفع عن طريق السيرفر أقل بكتير من سقف المرفق نفسه: Vercel بيرفض أي طلب
+// أكبر من 4.5 ميجا قبل ما يوصل للـfunction أصلاً، فبنرفض إحنا عند 4 ميجا برسالة
+// عربي واضحة بدل ما الطلب يفشل برّه بخطأ إنجليزي مش مفهوم.
+const SERVER_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 
 // الأنواع المسموحة مقسومة على المجلدات: النوع هو اللي بيحدد المجلد،
 // فالعميل ما يقدرش يحط صورة في مجلد الملفات أو العكس.
@@ -286,6 +291,46 @@ export const setupAttachmentCors = async (req, res) => {
   } catch (error) {
     console.error('Error setting bucket CORS:', error);
     res.status(500).json({ message: `فشل ضبط CORS: ${error?.message || 'خطأ غير معروف'}` });
+  }
+};
+
+// POST /bridge/attachments/upload — رفع الملف عن طريق السيرفر (multipart).
+// بديل الرفع المباشر من المتصفح: ده مش محتاج قاعدة CORS على الباكِت، بس سقفه
+// 4 ميجا لأن Vercel بيمنع أي طلب أكبر من 4.5 ميجا.
+export const uploadAttachmentAdmin = async (req, res) => {
+  try {
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ message: 'الملف مطلوب في الحقل file.' });
+    }
+
+    const name = String(req.file.originalname || '').trim();
+    const type = String(req.file.mimetype || '').trim().toLowerCase();
+    const size = Number(req.file.size) || req.file.buffer.length;
+
+    // نفس تحقق المرفق العادي (الاسم/الحجم/النوع) — عشان اللي بيرفع من الصفحة
+    // يخضع لنفس القواعد بالظبط، مش نسخة مخففة منها.
+    const metaError = validateAttachmentMeta({ name, size, type });
+    if (metaError) return res.status(400).json({ message: metaError });
+
+    if (size > SERVER_UPLOAD_MAX_BYTES) {
+      return res.status(413).json({
+        message: `الملف أكبر من الحد المسموح للرفع المباشر (${Math.round(SERVER_UPLOAD_MAX_BYTES / (1024 * 1024))} ميجا).`
+      });
+    }
+
+    const folder = `${BRIDGE_KEY_PREFIX}${folderForType(type)}`;
+    const key = await uploadFile(
+      req.file.buffer,
+      `${crypto.randomUUID()}-${sanitizeFileName(name)}`,
+      type,
+      folder,
+      BRIDGE_BUCKET
+    );
+
+    res.status(200).json({ message: 'تم رفع الملف.', attachment: { key, name, size, type } });
+  } catch (error) {
+    console.error('Error uploading bridge attachment:', error);
+    res.status(500).json({ message: 'فشل رفع الملف.' });
   }
 };
 

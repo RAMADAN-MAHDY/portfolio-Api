@@ -14,8 +14,10 @@ import {
   presignAttachmentAdmin,
   getAttachmentUrl,
   getAttachmentUrlAdmin,
-  setupAttachmentCors
+  setupAttachmentCors,
+  uploadAttachmentAdmin
 } from '../controllers/bridgeController.js';
+import bridgeUploadSingle from '../middleware/bridgeUpload.js';
 import bridgeAuth, { bridgeRateLimit, bridgeOrAdminAuth } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
 
@@ -44,6 +46,9 @@ router.get('/messages/:id', bridgeAuth, getMessageById);
 router.post('/attachments/admin-presign', adminAuth, presignAttachmentAdmin);
 router.get('/attachments/admin-url', adminAuth, getAttachmentUrlAdmin);
 router.post('/attachments/setup-cors', adminAuth, setupAttachmentCors);
+// الرفع عن طريق السيرفر (multipart) — الصفحة بتستخدم ده بدل الرفع المباشر على R2،
+// لأن ضبط CORS على الباكِت محتاج صلاحية إدارية التوكن الحالي مش معاه.
+router.post('/attachments/upload', adminAuth, bridgeUploadSingle, uploadAttachmentAdmin);
 router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);
