@@ -92,8 +92,14 @@ function runCopilot(text) {
   const command = parts[0];
   const args = [...parts.slice(1), text];
 
+  // عملية Copilot مش محتاجة توكن الجسر: البرنامج هو اللي بيبعت الرد، مش هي.
+  // بنشيل BRIDGE_TOKEN من البيئة اللي بتورّثها العملية عشان السر ما يتسرّبش
+  // لأي أداة أو سجل أو سكربت بيشتغل جواها.
+  const childEnv = { ...process.env };
+  delete childEnv.BRIDGE_TOKEN;
+
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     let stdout = '';
     let stderr = '';
 
