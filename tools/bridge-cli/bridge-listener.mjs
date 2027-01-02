@@ -219,7 +219,9 @@ function connect() {
       return;
     }
 
-    if (frame.event === 'pusher:subscription_succeeded') {
+    // في القنوات الخاصة Pusher بيبعت pusher_internal:subscription_succeeded
+    // مش pusher:subscription_succeeded، فبنقبل الاتنين.
+    if (frame.event === 'pusher:subscription_succeeded' || frame.event === 'pusher_internal:subscription_succeeded') {
       reconnectDelay = 2000;
       log(`مشترك في ${CHANNEL} ومستني رسايل.`);
       return;
