@@ -7,6 +7,7 @@ import {
   sendMessage,
   markSeen,
   deleteMessage,
+  deleteAllMessages,
   authorizeChannel
 } from '../controllers/bridgeController.js';
 import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
@@ -28,6 +29,10 @@ router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);
 router.delete('/messages/:id', adminAuth, deleteMessage);
+
+// حذف كل رسايل الجسر — لازم يتحط بعد مسار الـ:id عشان Express ما يفسّرش
+// '/messages' كـid، وهو مسار منفصل تمامًا.
+router.delete('/messages', adminAuth, deleteAllMessages);
 
 // اشتراك Pusher في القناة الخاصة — باسورد الأدمن زي باقي مسارات الصفحة.
 router.post('/pusher/auth', adminAuth, authorizeChannel);

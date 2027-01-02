@@ -360,3 +360,22 @@ export const authorizeChannel = (req, res) => {
     res.status(500).json({ message: 'فشل التحقق من اشتراك القناة.' });
   }
 };
+
+
+// DELETE /bridge/messages — حذف كل رسايل الجسر مرة واحدة (تنضيف كامل).
+// مسار منفصل عن DELETE /bridge/messages/:id، ومحمي بنفس adminAuth.
+export const deleteAllMessages = async (req, res) => {
+  try {
+    const result = await BridgeMessage.deleteMany({});
+
+    await notifyBridge({ type: 'deleted-all', count: result.deletedCount });
+
+    res.status(200).json({
+      message: 'تم حذف كل الرسايل.',
+      deletedCount: result.deletedCount
+    });
+  } catch (error) {
+    console.error('Error deleting all bridge messages:', error);
+    res.status(500).json({ message: 'فشل حذف الرسايل.' });
+  }
+};
