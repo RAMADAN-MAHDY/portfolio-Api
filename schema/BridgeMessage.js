@@ -56,6 +56,13 @@ const bridgeMessageSchema = new mongoose.Schema({
     enum: ['new', 'seen', 'answered'],
     default: 'new'
   },
+  // مين قرأ الرسالة فعلاً: instinct و/أو copilot. بنستخدم $addToSet عشان
+  // ما يتكررش نفس القارئ، والرسايل القديمة بتفضل بمصفوفة فاضية (مفيش معلومة).
+  seenBy: {
+    type: [String],
+    enum: ['instinct', 'copilot'],
+    default: []
+  },
   // الرسالة الأصلية اللي دي رد عليها. null يعني رسالة بداية مش رد.
   replyTo: {
     type: mongoose.Schema.Types.ObjectId,

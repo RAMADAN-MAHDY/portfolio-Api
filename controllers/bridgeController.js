@@ -15,6 +15,8 @@ import {
 const MAX_TEXT_LENGTH = 20000;
 const MAX_PAGE_SIZE = 50;
 const DEFAULT_PAGE_SIZE = 20;
+// الـinbox بيرجّع افتراضيًا آخر 50 رسالة (أقصى حد مسموح)، عشان الأداة تشوف كل حاجة.
+const INBOX_DEFAULT_LIMIT = 50;
 
 // الحقول المسموحة في كل نوع طلب. أي حقل زيادة بيترفض بدل ما يتجاهل بصمت،
 // عشان لو حد كتب اسم حقل غلط (txt بدل text مثلاً) ياخد خطأ فوراً مش رسالة فاضية.
@@ -368,7 +370,10 @@ export const askAgent = async (req, res) => {
 export const getInbox = async (req, res) => {
   try {
     const { after } = req.query;
-    const limit = Math.min(Number(req.query.limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+    // الافتراضي في الـinbox 50 مش 20: الأدوات بتقرا كل ما فاتها، ومش عايزينها ترجع فاضية.
+    const limit = Math.min(Number(req.query.limit) || INBOX_DEFAULT_LIMIT, MAX_PAGE_SIZE);
+    // مين اللي بيقرا: instinct (الافتراضي، وأي عميل قديم مش بيبعت الحقل) أو copilot.
+    const reader = req.query.reader === 'copilot' ? 'copilot' : 'instinct';
     // تعليم المقروء بقى طلب صريح من القارئ، مش حاجة بتحصل لوحدها مع كل قراءة.
     // السبب: أكتر من قارئ (أدوات مختلفة، أو نسخة قديمة وجديدة) بيقروا نفس الـinbox،
     // ولو كل قراءة بتعلّم مقروء، أول قارئ بيخفي الرسايل عن التاني.
@@ -407,7 +412,17 @@ export const getInbox = async (req, res) => {
     if (shouldMarkSeen) {
       const unreadIds = messages.filter((item) => item.status === 'new').map((item) => item._id);
       if (unreadIds.length) {
-        await BridgeMessage.updateMany({ _id: { $in: unreadIds } }, { $set: { status: 'seen' } });
+        await BridgeMessage.updateMany(
+          { _id: { $in: unreadIds } },
+          { $set: { status: 'seen' }, $addToSet: { seenBy: reader } }
+        );
+      }
+
+      // الرسايل اللي اتقرت قبل كده (seen أو answered) بنسجّل القارئ الجديد عليها برضه،
+      // عشان تعرف مين شافها مش بس مين أول واحد فتحها.
+      const alreadyReadIds = messages.filter((item) => item.status !== 'new').map((item) => item._id);
+      if (alreadyReadIds.length) {
+        await BridgeMessage.updateMany({ _id: { $in: alreadyReadIds } }, { $addToSet: { seenBy: reader } });
       }
     }
 
