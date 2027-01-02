@@ -58,7 +58,7 @@ connectDB();
 
 // الـbridge بيستقبل نصوص ولوجات أطول من الافتراضي (100kb)، فبنديله سقف أكبر
 // على مساره بس، وباقي المسارات بتفضل على الافتراضي زي ما هي.
-app.use('/bridge', express.json({ limit: '1mb' }));
+app.use('/bridge', express.json({ limit: '1mb' }), express.urlencoded({ extended: false }));
 app.use(express.json());
 app.use(cookieParser());
 
