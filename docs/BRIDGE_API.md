@@ -124,6 +124,15 @@ Pusher بينده المسار ده تلقائيًا وقت الاشتراك، �
 المتغيرات المستخدمة: `appId`، `key`، `secret`، `cluster` (نفس أسماء الشات القديم، والكود في
 `pusher/bridgePusher.js` منفصل عن `pusher/Pusher.js` عشان الشات القديم ما يتلمسش).
 
+
+## مصدر الرسالة (`source`)
+
+كل رسالة ليها `source` بقيمتين: `instinct` (المساعد الأساسي) أو `copilot` (أداة الكوبايلوت).
+الافتراضي `instinct`، فالرسايل القديمة وأي عميل مش بيبعت الحقل بيتقروا Instinct.
+`POST /bridge/ask` و`POST /bridge/reply/:id` بيقبلوا `source` اختياري، و`POST /bridge/messages`
+(الأدمن) بيقبلها كمان وافتراضيها `instinct`. أي قيمة تانية بترجع **400**
+`source لازم تكون instinct أو copilot.` والصفحة بتعرض الاسم على حسب الحقل ده.
+
 ## شكل الرسالة
 
 | الحقل | القيم |
@@ -131,6 +140,7 @@ Pusher بينده المسار ده تلقائيًا وقت الاشتراك، �
 | `role` | `me` (رمضان) أو `agent` (الوكيل) |
 | `text` | نص، مطلوب، بعد `trim` مش فاضي، أقصى 20000 حرف |
 | `status` | `new` أو `seen` أو `answered` |
+| `source` | `instinct` (الافتراضي) أو `copilot` — مين اللي بعت من ناحية الوكيل |
 | `replyTo` | `ObjectId` للرسالة الأصلية أو `null` |
 | `attachments` | مصفوفة فاضية دلوقتي، محجوزة للمرفقات |
 | `createdAt` / `updatedAt` | من `timestamps` بتاع Mongoose |

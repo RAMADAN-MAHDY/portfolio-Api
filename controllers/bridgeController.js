@@ -11,9 +11,21 @@ const DEFAULT_PAGE_SIZE = 20;
 // الحقول المسموحة في كل نوع طلب. أي حقل زيادة بيترفض بدل ما يتجاهل بصمت،
 // عشان لو حد كتب اسم حقل غلط (txt بدل text مثلاً) ياخد خطأ فوراً مش رسالة فاضية.
 const ALLOWED_FIELDS = {
-  ask: ['text', 'replyTo'],
-  reply: ['text'],
-  send: ['text', 'replyTo']
+  ask: ['text', 'replyTo', 'source'],
+  reply: ['text', 'source'],
+  send: ['text', 'replyTo', 'source']
+};
+
+// مصدر الرسالة من ناحية الوكيل. القيمة الافتراضية instinct عشان الرسايل القديمة
+// والعميل اللي مش بيبعت الحقل يفضلوا زي ما هم.
+const ALLOWED_SOURCES = ['instinct', 'copilot'];
+
+const validateSource = (value) => {
+  if (value === undefined || value === null || value === '') return null;
+  if (!ALLOWED_SOURCES.includes(value)) {
+    return 'source لازم تكون instinct أو copilot.';
+  }
+  return null;
 };
 
 // بيرجّع أول حقل غير مسموح، أو null لو كل الحقول معروفة.
@@ -53,12 +65,15 @@ export const askAgent = async (req, res) => {
       return res.status(400).json({ message: `حقل غير معروف: ${unknown}` });
     }
 
-    const { text, replyTo } = req.body || {};
+    const { text, replyTo, source } = req.body || {};
     const textError = validateText(text);
     if (textError) return res.status(400).json({ message: textError });
 
     const replyToError = validateReplyTo(replyTo);
     if (replyToError) return res.status(400).json({ message: replyToError });
+
+    const sourceError = validateSource(source);
+    if (sourceError) return res.status(400).json({ message: sourceError });
 
     // لو الرسالة رد، لازم الأصل يكون موجود فعلاً — وإلا replyTo هيبقى رابط ميت.
     if (replyTo) {
@@ -68,6 +83,7 @@ export const askAgent = async (req, res) => {
 
     const bridgeMessage = await BridgeMessage.create({
       role: 'agent',
+      source: source || 'instinct',
       text: text.trim(),
       status: 'new',
       replyTo: replyTo || null
@@ -75,7 +91,7 @@ export const askAgent = async (req, res) => {
 
     // إشعار لحظي لصفحة الأدمن. بنستنى الـtrigger (await) لأن على Vercel الـfunction
     // بتتجمد بعد الرد، فأي طلب مش مستني بيضيع قبل ما يوصل Pusher.
-    await notifyBridge({ type: 'created', role: 'agent', id: String(bridgeMessage._id) });
+    await notifyBridge({ type: 'created', role: 'agent', source: bridgeMessage.source, id: String(bridgeMessage._id) });
 
     res.status(201).json({ message: 'تم حفظ الرسالة.', bridgeMessage });
   } catch (error) {
@@ -147,12 +163,16 @@ export const replyToMessage = async (req, res) => {
     const textError = validateText(req.body?.text);
     if (textError) return res.status(400).json({ message: textError });
 
+    const sourceError = validateSource(req.body?.source);
+    if (sourceError) return res.status(400).json({ message: sourceError });
+
     const original = await BridgeMessage.findById(id);
     if (!original) return res.status(404).json({ message: 'الرسالة الأصلية غير موجودة.' });
 
     // الرد بيتسجل كرسالة جديدة، والأصل بيتحوّل answered في نفس الخطوة.
     const bridgeMessage = await BridgeMessage.create({
       role: 'agent',
+      source: req.body.source || 'instinct',
       text: req.body.text.trim(),
       status: 'new',
       replyTo: original._id
@@ -161,7 +181,7 @@ export const replyToMessage = async (req, res) => {
     original.status = 'answered';
     await original.save();
 
-    await notifyBridge({ type: 'created', role: 'agent', id: String(bridgeMessage._id) });
+    await notifyBridge({ type: 'created', role: 'agent', source: bridgeMessage.source, id: String(bridgeMessage._id) });
 
     res.status(201).json({ message: 'تم حفظ الرد.', bridgeMessage });
   } catch (error) {
@@ -229,12 +249,15 @@ export const sendMessage = async (req, res) => {
       return res.status(400).json({ message: `حقل غير معروف: ${unknown}` });
     }
 
-    const { text, replyTo } = req.body || {};
+    const { text, replyTo, source } = req.body || {};
     const textError = validateText(text);
     if (textError) return res.status(400).json({ message: textError });
 
     const replyToError = validateReplyTo(replyTo);
     if (replyToError) return res.status(400).json({ message: replyToError });
+
+    const sourceError = validateSource(source);
+    if (sourceError) return res.status(400).json({ message: sourceError });
 
     if (replyTo) {
       const original = await BridgeMessage.findById(replyTo);
@@ -246,12 +269,13 @@ export const sendMessage = async (req, res) => {
 
     const bridgeMessage = await BridgeMessage.create({
       role: 'me',
+      source: source || 'instinct',
       text: text.trim(),
       status: 'new',
       replyTo: replyTo || null
     });
 
-    await notifyBridge({ type: 'created', role: 'me', id: String(bridgeMessage._id) });
+    await notifyBridge({ type: 'created', role: 'me', source: bridgeMessage.source, id: String(bridgeMessage._id) });
 
     res.status(201).json({ message: 'تم إرسال الرسالة.', bridgeMessage });
   } catch (error) {

@@ -16,6 +16,13 @@ const bridgeMessageSchema = new mongoose.Schema({
     minlength: [1, 'الرسالة لا يمكن أن تكون فارغة.'],
     maxlength: [20000, 'نص الرسالة أطول من الحد المسموح (20000 حرف).']
   },
+  // مين اللي بعت الرسالة من ناحية الوكيل: Instinct (المساعد الأساسي) أو Copilot
+  // (أداة الكوبايلوت في الترمينال). الرسايل القديمة بتتقري instinct افتراضيًا.
+  source: {
+    type: String,
+    enum: ['instinct', 'copilot'],
+    default: 'instinct'
+  },
   status: {
     type: String,
     enum: ['new', 'seen', 'answered'],
