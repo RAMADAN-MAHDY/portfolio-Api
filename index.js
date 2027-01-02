@@ -25,6 +25,7 @@ import { fileURLToPath }  from 'url';
 
 import categoryRoutes from './router/categoryRoutes.js';
 import pdfRoutes from './router/pdfRoutes.js';
+import bridgeRoutes from './router/bridgeRoutes.js';
 
 // استيراد وسيط المصادقة
 
@@ -44,7 +45,7 @@ const corsOptions = {
   optionsSuccessStatus: 200,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-password']
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-password', 'x-bridge-token']
 }
 
 // Apply CORS middleware globally
@@ -55,6 +56,9 @@ app.options('*', cors(corsOptions));
 
 connectDB();
 
+// الـbridge بيستقبل نصوص ولوجات أطول من الافتراضي (100kb)، فبنديله سقف أكبر
+// على مساره بس، وباقي المسارات بتفضل على الافتراضي زي ما هي.
+app.use('/bridge', express.json({ limit: '1mb' }));
 app.use(express.json());
 app.use(cookieParser());
 
@@ -110,6 +114,7 @@ app.use('/upload', uploadRouter);
 
 app.use('/api/categories', categoryRoutes); // مسارات الفئات (مفتوحة للجميع)
 app.use('/api/pdfs', pdfRoutes); // مسارات PDF (مفتوحة للجميع)
+app.use('/bridge', bridgeRoutes); // صندوق الرسايل بين رمضان والوكيل (توكن للوكيل، باسورد للأدمن)
 
 // إعداد محرك القوالب EJS
 app.set('view engine', 'ejs');
