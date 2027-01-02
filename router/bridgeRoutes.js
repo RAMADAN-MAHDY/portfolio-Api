@@ -5,7 +5,8 @@ import {
   replyToMessage,
   getMessages,
   sendMessage,
-  markSeen
+  markSeen,
+  deleteMessage
 } from '../controllers/bridgeController.js';
 import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
@@ -25,5 +26,6 @@ router.post('/reply/:id', bridgeAuth, replyToMessage);
 router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);
+router.delete('/messages/:id', adminAuth, deleteMessage);
 
 export default router;

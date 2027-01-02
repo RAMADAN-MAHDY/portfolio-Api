@@ -274,3 +274,27 @@ export const markSeen = async (req, res) => {
     res.status(500).json({ message: 'فشل تعليم الرسالة كمقروءة.' });
   }
 };
+
+// DELETE /bridge/messages/:id — حذف رسالة واحدة (تنضيف رسايل تجريبية أو رسالة اتبعتت بالغلط).
+export const deleteMessage = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'id الرسالة غير صالح.' });
+    }
+
+    const bridgeMessage = await BridgeMessage.findByIdAndDelete(id);
+    if (!bridgeMessage) {
+      return res.status(404).json({ message: 'الرسالة غير موجودة.' });
+    }
+
+    // الردود اللي كانت بتشاور على الرسالة دي بتفضل موجودة، بس بنفضّي replyTo
+    // عشان ما يبقاش فيه رابط ميت في الصفحة. الحذف مش بيمسح الردود نفسها.
+    await BridgeMessage.updateMany({ replyTo: bridgeMessage._id }, { $set: { replyTo: null } });
+
+    res.status(200).json({ message: 'تم حذف الرسالة.', bridgeMessage });
+  } catch (error) {
+    console.error('Error deleting bridge message:', error);
+    res.status(500).json({ message: 'فشل حذف الرسالة.' });
+  }
+};
