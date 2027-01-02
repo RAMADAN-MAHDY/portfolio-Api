@@ -13,7 +13,8 @@ import {
   presignAttachment,
   presignAttachmentAdmin,
   getAttachmentUrl,
-  getAttachmentUrlAdmin
+  getAttachmentUrlAdmin,
+  setupAttachmentCors
 } from '../controllers/bridgeController.js';
 import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
@@ -42,6 +43,7 @@ router.get('/messages/:id', bridgeAuth, getMessageById);
 // مسارات صفحة الأدمن — بنفس الباسورد اللي بيحمي /admin/ai-chat وباقي الأدمن.
 router.post('/attachments/admin-presign', adminAuth, presignAttachmentAdmin);
 router.get('/attachments/admin-url', adminAuth, getAttachmentUrlAdmin);
+router.post('/attachments/setup-cors', adminAuth, setupAttachmentCors);
 router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);

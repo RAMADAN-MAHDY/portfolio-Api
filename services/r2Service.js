@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutBucketCorsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import dotenv from 'dotenv';
 
@@ -114,6 +114,28 @@ const headFile = async (key, bucket = R2_BUCKET_NAME) => {
   }
 };
 
+// قاعدة CORS على الباكِت: الرفع بيتم من المتصفح مباشرة على R2، فمن غير القاعدة
+// دي المتصفح بيرفض الطلب قبل ما يتبعت أصلاً. بنسمح بالـPUT/GET/HEAD من
+// دومينات الموقع بس (مش *).
+const setBucketCors = async (origins, bucket = R2_BUCKET_NAME) => {
+  const command = new PutBucketCorsCommand({
+    Bucket: bucket,
+    CORSConfiguration: {
+      CORSRules: [
+        {
+          AllowedOrigins: origins,
+          AllowedMethods: ['PUT', 'GET', 'HEAD'],
+          AllowedHeaders: ['*'],
+          ExposeHeaders: ['ETag'],
+          MaxAgeSeconds: 3600,
+        },
+      ],
+    },
+  });
+
+  await s3Client.send(command);
+};
+
 const deleteFile = async (fileName) => {
   const deleteParams = {
     Bucket: R2_BUCKET_NAME,
@@ -136,5 +158,6 @@ export {
   getPreSignedUrlForDownload,
   getFileStream,
   headFile,
+  setBucketCors,
   R2_BUCKET_NAME,
 };

@@ -6,6 +6,7 @@ import {
   getPreSignedUrlForUpload,
   getPreSignedUrlForDownload,
   headFile,
+  setBucketCors,
   R2_BUCKET_NAME
 } from '../services/r2Service.js';
 
@@ -266,6 +267,25 @@ export const getAttachmentUrl = presignDownload;
 
 // GET /bridge/attachments/admin-url?key=&name= — رابط تنزيل للصفحة.
 export const getAttachmentUrlAdmin = presignDownload;
+
+// POST /bridge/attachments/setup-cors — مرة واحدة بعد النشر: بيحط قاعدة CORS
+// على باكِت المرفقات عشان المتصفح يقدر يرفع عليه مباشرة. مسار إداري محمي،
+// وتشغيله أكتر من مرة آمن لأنه بيستبدل نفس القاعدة.
+export const setupAttachmentCors = async (req, res) => {
+  try {
+    const origins = (process.env.BRIDGE_CORS_ORIGINS || 'https://ramadan-three.vercel.app,http://localhost:3000')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+
+    await setBucketCors(origins, BRIDGE_BUCKET);
+
+    res.status(200).json({ message: 'تم ضبط CORS على باكِت المرفقات.', bucket: BRIDGE_BUCKET, origins });
+  } catch (error) {
+    console.error('Error setting bucket CORS:', error);
+    res.status(500).json({ message: `فشل ضبط CORS: ${error?.message || 'خطأ غير معروف'}` });
+  }
+};
 
 // GET /bridge/messages/:id — رسالة واحدة للأداة، عشان تقدر تنزّل مرفقاتها.
 export const getMessageById = async (req, res) => {
