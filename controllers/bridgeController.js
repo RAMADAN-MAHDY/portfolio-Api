@@ -369,39 +369,52 @@ export const getInbox = async (req, res) => {
   try {
     const { after } = req.query;
     const limit = Math.min(Number(req.query.limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
+    // تعليم المقروء بقى طلب صريح من القارئ، مش حاجة بتحصل لوحدها مع كل قراءة.
+    // السبب: أكتر من قارئ (أدوات مختلفة، أو نسخة قديمة وجديدة) بيقروا نفس الـinbox،
+    // ولو كل قراءة بتعلّم مقروء، أول قارئ بيخفي الرسايل عن التاني.
+    const shouldMarkSeen = req.query.markSeen === 'true' || req.query.markSeen === '1';
 
     if (req.query.limit !== undefined && Number.isNaN(Number(req.query.limit))) {
       return res.status(400).json({ message: 'limit لازم يكون رقم.' });
     }
 
-    const query = { role: 'me' };
+    let messages;
 
     if (after) {
       const afterDate = new Date(after);
       if (Number.isNaN(afterDate.getTime())) {
         return res.status(400).json({ message: 'after لازم يكون تاريخ صالح (ISO).' });
       }
+
       // بعد نقطة زمنية معيّنة بنرجّع كل حاجة (حتى اللي اتقرت) عشان الوكيل يقدر يعيد بناء السياق.
-      query.createdAt = { $gt: afterDate };
+      messages = await BridgeMessage.find({ role: 'me', createdAt: { $gt: afterDate } })
+        .sort({ createdAt: 1 })
+        .limit(limit)
+        .lean();
     } else {
-      query.status = 'new';
+      // من غير after بنرجّع آخر N رسالة من رمضان بأي حالة (new/seen/answered)،
+      // مش الـnew بس. غير كده أي قارئ جديد أو أي أداة ضاعت حالتها بتشوف فاضي
+      // وتفتكر إن مفيش رسايل، وهي في الحقيقة مليانة.
+      const latest = await BridgeMessage.find({ role: 'me' })
+        .sort({ createdAt: -1 })
+        .limit(limit)
+        .lean();
+
+      // بنرجّعهم بالترتيب الزمني الصاعد زي مسار after، فالعميل بياخد نفس الشكل في الحالتين.
+      messages = latest.reverse();
     }
 
-    const messages = await BridgeMessage.find(query)
-      .sort({ createdAt: 1 })
-      .limit(limit)
-      .lean();
-
-    // تعليم الرسايل كمقروءة بعد ما اتسلّمت، عشان الاستدعاء الجاي من غير after يرجع الفاضي
-    // بدل ما يرجّع نفس الرسايل كل مرة.
-    const unreadIds = messages.filter((item) => item.status === 'new').map((item) => item._id);
-    if (unreadIds.length) {
-      await BridgeMessage.updateMany({ _id: { $in: unreadIds } }, { $set: { status: 'seen' } });
+    if (shouldMarkSeen) {
+      const unreadIds = messages.filter((item) => item.status === 'new').map((item) => item._id);
+      if (unreadIds.length) {
+        await BridgeMessage.updateMany({ _id: { $in: unreadIds } }, { $set: { status: 'seen' } });
+      }
     }
 
     res.status(200).json({
       message: 'تم جلب الرسايل.',
       count: messages.length,
+      markedSeen: shouldMarkSeen,
       messages
     });
   } catch (error) {
