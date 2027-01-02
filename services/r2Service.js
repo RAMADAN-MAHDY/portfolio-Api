@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, DeleteObjectCommand, GetObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import dotenv from 'dotenv';
 
@@ -41,10 +41,12 @@ const uploadFile = async (fileBuffer, fileName, contentType, folder = '') => {
   }
 };
 
-const getPreSignedUrlForUpload = async (fileName, contentType, folder = '') => {
+// bucketName اختياري: مرفقات الجسر بتروح باكِت منفصل عن باكِت الكتب،
+// وباقي الاستخدامات القديمة بتفضل على R2_BUCKET_NAME زي ما هي.
+const getPreSignedUrlForUpload = async (fileName, contentType, folder = '', bucketName = R2_BUCKET_NAME) => {
   const key = folder ? `${folder}/${fileName}` : fileName;
   const uploadParams = {
-    Bucket: R2_BUCKET_NAME,
+    Bucket: bucketName,
     Key: key,
     ContentType: contentType,
   };
@@ -74,6 +76,44 @@ const getFileStream = async (key) => {
   }
 };
 
+// رابط تنزيل موقّع: الباكِت مش عام، فالملف بيتقرا برابط مؤقت بس،
+// وبنقدر نحدد اسم التنزيل اللي هيظهر للمستخدم عن طريق Content-Disposition.
+const getPreSignedUrlForDownload = async (key, { bucket = R2_BUCKET_NAME, expiresIn = 3600, downloadName = '' } = {}) => {
+  const params = {
+    Bucket: bucket,
+    Key: key,
+  };
+
+  if (downloadName) {
+    // اسم الملف ممكن يكون فيه عربي، فبنعمله ترميز قبل ما يتحط في الهيدر.
+    params.ResponseContentDisposition = `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`;
+  }
+
+  try {
+    const command = new GetObjectCommand(params);
+    const signedUrl = await getSignedUrl(s3Client, command, { expiresIn });
+    return signedUrl;
+  } catch (error) {
+    console.error('Error generating download pre-signed URL:', error);
+    throw new Error('فشل إنشاء رابط تنزيل للملف.');
+  }
+};
+
+// بنتأكد إن المفتاح موجود فعلاً وإن حجمه ونوعه زي ما العميل قال،
+// بدل ما نثق في بيانات جاية من برّه. بيرجّع null لو الملف مش موجود.
+const headFile = async (key, bucket = R2_BUCKET_NAME) => {
+  try {
+    const response = await s3Client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    return {
+      size: Number(response.ContentLength) || 0,
+      contentType: response.ContentType || '',
+    };
+  } catch (error) {
+    if (error?.$metadata?.httpStatusCode === 404 || error?.name === 'NotFound') return null;
+    throw error;
+  }
+};
+
 const deleteFile = async (fileName) => {
   const deleteParams = {
     Bucket: R2_BUCKET_NAME,
@@ -89,4 +129,12 @@ const deleteFile = async (fileName) => {
   }
 };
 
-export { uploadFile, deleteFile, getPreSignedUrlForUpload, getFileStream };
+export {
+  uploadFile,
+  deleteFile,
+  getPreSignedUrlForUpload,
+  getPreSignedUrlForDownload,
+  getFileStream,
+  headFile,
+  R2_BUCKET_NAME,
+};

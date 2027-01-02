@@ -1,5 +1,33 @@
 import mongoose from 'mongoose';
 
+// مرفق واحد على الرسالة: المفتاح اللي في R2، والاسم والحجم والنوع اللي
+// الصفحة والأداة بيعرضوهم. المفتاح هو الحقيقة الوحيدة المهمة — الباقي وصف.
+const bridgeAttachmentSchema = new mongoose.Schema({
+  key: {
+    type: String,
+    required: [true, 'مفتاح المرفق مطلوب.'],
+    trim: true,
+    maxlength: [300, 'مفتاح المرفق أطول من الحد المسموح.']
+  },
+  name: {
+    type: String,
+    required: [true, 'اسم المرفق مطلوب.'],
+    trim: true,
+    maxlength: [200, 'اسم المرفق أطول من الحد المسموح (200 حرف).']
+  },
+  size: {
+    type: Number,
+    required: [true, 'حجم المرفق مطلوب.'],
+    min: [0, 'حجم المرفق مش ممكن يكون سالب.']
+  },
+  type: {
+    type: String,
+    required: [true, 'نوع المرفق مطلوب.'],
+    trim: true,
+    maxlength: [120, 'نوع المرفق أطول من الحد المسموح.']
+  }
+}, { _id: false });
+
 // صندوق الرسايل بين رمضان والوكيل (Copilot) اللي شغال في التيرمنال.
 // الرسالة الواحدة ليها اتجاه واحد بس، والرد بيبقى رسالة تانية مربوطة بالأصل عن طريق replyTo،
 // عشان يفضل عندنا سجل كامل بالترتيب ومحدش يحتاج يعدّل رسالة بعد ما اتبعتت.
@@ -34,11 +62,15 @@ const bridgeMessageSchema = new mongoose.Schema({
     ref: 'BridgeMessage',
     default: null
   },
-  // مكان محجوز للمرحلة الجاية (صور/ملفات/فيديو على R2). سايبه فاضي عن قصد
-  // عشان ما نغيّرش شكل الرسايل القديمة لما نضيف المرفقات.
+  // مرفقات الرسالة (صور/ملفات/فيديو على R2). الرسايل القديمة بتفضل بمصفوفة فاضية،
+  // فشكل الرد في الـAPI ما اتغيّرش عليها.
   attachments: {
-    type: [mongoose.Schema.Types.Mixed],
-    default: []
+    type: [bridgeAttachmentSchema],
+    default: [],
+    validate: {
+      validator: (value) => Array.isArray(value) && value.length <= 5,
+      message: 'أقصى عدد مرفقات في الرسالة الواحدة 5.'
+    }
   }
 }, {
   timestamps: true

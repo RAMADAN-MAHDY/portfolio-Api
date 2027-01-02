@@ -4,11 +4,16 @@ import {
   getInbox,
   replyToMessage,
   getMessages,
+  getMessageById,
   sendMessage,
   markSeen,
   deleteMessage,
   deleteAllMessages,
-  authorizeChannel
+  authorizeChannel,
+  presignAttachment,
+  presignAttachmentAdmin,
+  getAttachmentUrl,
+  getAttachmentUrlAdmin
 } from '../controllers/bridgeController.js';
 import bridgeAuth, { bridgeRateLimit } from '../middleware/bridgeAuth.js';
 import adminAuth from '../middleware/adminAuth.js';
@@ -24,7 +29,19 @@ router.post('/ask', bridgeAuth, askAgent);
 router.get('/inbox', bridgeAuth, getInbox);
 router.post('/reply/:id', bridgeAuth, replyToMessage);
 
+// المرفقات: السيرفر بيوقّع رابط رفع/تنزيل بس، والملف نفسه بيتنقل مباشرة بين
+// العميل و R2 — عشان حجم الملف ما يعدّيش على الـfunction (سقف 4.5 ميجا في Vercel).
+router.post('/attachments/presign', bridgeAuth, presignAttachment);
+router.get('/attachments/url', bridgeAuth, getAttachmentUrl);
+
+// رسالة واحدة بالـid — الأداة بتستخدمها عشان تعرف مرفقات رسالة معيّنة وتنزّلها.
+// لازم يتحط قبل /messages/:id بتاع الحذف مش مهم (طريقة مختلفة)، بس قبل أي مسار
+// عام على /messages عشان Express يطابقه صح.
+router.get('/messages/:id', bridgeAuth, getMessageById);
+
 // مسارات صفحة الأدمن — بنفس الباسورد اللي بيحمي /admin/ai-chat وباقي الأدمن.
+router.post('/attachments/admin-presign', adminAuth, presignAttachmentAdmin);
+router.get('/attachments/admin-url', adminAuth, getAttachmentUrlAdmin);
 router.get('/messages', adminAuth, getMessages);
 router.post('/messages', adminAuth, sendMessage);
 router.post('/messages/:id/seen', adminAuth, markSeen);

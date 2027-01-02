@@ -1,6 +1,13 @@
 import mongoose from 'mongoose';
+import crypto from 'node:crypto';
 import BridgeMessage from '../schema/BridgeMessage.js';
 import { notifyBridge, authorizeBridgeChannel, BRIDGE_CHANNEL } from '../pusher/bridgePusher.js';
+import {
+  getPreSignedUrlForUpload,
+  getPreSignedUrlForDownload,
+  headFile,
+  R2_BUCKET_NAME
+} from '../services/r2Service.js';
 
 // حدود النص متكررة في الـschema كمان، لكن هنا بنرفض الطلب قبل ما نوصل للداتابيز
 // عشان الرد يبقى رسالة عربية واضحة بدل خطأ Validation من Mongoose.
@@ -11,9 +18,9 @@ const DEFAULT_PAGE_SIZE = 20;
 // الحقول المسموحة في كل نوع طلب. أي حقل زيادة بيترفض بدل ما يتجاهل بصمت،
 // عشان لو حد كتب اسم حقل غلط (txt بدل text مثلاً) ياخد خطأ فوراً مش رسالة فاضية.
 const ALLOWED_FIELDS = {
-  ask: ['text', 'replyTo', 'source'],
-  reply: ['text', 'source'],
-  send: ['text', 'replyTo', 'source']
+  ask: ['text', 'replyTo', 'source', 'attachments'],
+  reply: ['text', 'source', 'attachments'],
+  send: ['text', 'replyTo', 'source', 'attachments']
 };
 
 // مصدر الرسالة من ناحية الوكيل. القيمة الافتراضية instinct عشان الرسايل القديمة
@@ -54,6 +61,231 @@ const validateReplyTo = (value) => {
 };
 
 // ---------------------------------------------------------------------------
+// المرفقات — صور/فيديو/ملفات على R2، والرفع من المتصفح أو من الأداة مباشرة
+// برابط موقّع، عشان سقف 4.5 ميجا بتاع Vercel ما يبقاش عقبة. السيرفر بيوقّع بس
+// وبيتحقق من المفاتيح؛ البايتات عمرها ما بتعدّي على الـfunction.
+// ---------------------------------------------------------------------------
+
+// باكِت منفصل للمرفقات. لو المتغير مش مسجّل على السيرفر بنستخدم باكِت المشروع
+// مع بادئة switch/ عشان المرفقات ما تتلخبطش مع ملفات الكتب.
+const BRIDGE_BUCKET = process.env.R2_BRIDGE_BUCKET || R2_BUCKET_NAME;
+const BRIDGE_KEY_PREFIX = process.env.R2_BRIDGE_BUCKET ? '' : 'switch/';
+const MAX_ATTACHMENTS_PER_MESSAGE = 5;
+const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const PRESIGN_EXPIRES_SECONDS = 3600;
+
+// الأنواع المسموحة مقسومة على المجلدات: النوع هو اللي بيحدد المجلد،
+// فالعميل ما يقدرش يحط صورة في مجلد الملفات أو العكس.
+const ATTACHMENT_TYPES = {
+  images: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'],
+  videos: ['video/mp4', 'video/webm', 'video/quicktime'],
+  files: [
+    'application/pdf',
+    'text/plain',
+    'text/markdown',
+    'text/csv',
+    'application/json',
+    'application/zip',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/vnd.ms-excel',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.ms-powerpoint',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+  ]
+};
+
+const ALL_ATTACHMENT_TYPES = new Set(Object.values(ATTACHMENT_TYPES).flat());
+
+// المفاتيح اللي السيرفر بيعملها بس هي اللي بتتقبل: لازم تبدأ ببادئة الجسر
+// وبعدها مجلد معروف واسم آمن. أي مفتاح تاني (زي مفاتيح الكتب) بيترفض.
+const BRIDGE_KEY_PATTERN = new RegExp(
+  `^${BRIDGE_KEY_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(images|files|videos)/[A-Za-z0-9][A-Za-z0-9._-]{0,179}$`
+);
+
+// بيرجّع اسم المجلد حسب النوع، أو null لو النوع مش مسموح.
+const folderForType = (type) => {
+  const normalized = String(type || '').trim().toLowerCase();
+  return Object.keys(ATTACHMENT_TYPES).find((folder) => ATTACHMENT_TYPES[folder].includes(normalized)) || null;
+};
+
+// اسم الملف اللي بيتحط في المفتاح: بنشيل أي مسار وأي حرف غريب عشان المفتاح
+// يفضل بسيط وآمن في R2 وفي الـURL.
+const sanitizeFileName = (name) => {
+  const base = String(name || '').split(/[/\\]/).pop() || 'file';
+  const cleaned = base
+    .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 80);
+  return cleaned || 'file';
+};
+
+const validateAttachmentMeta = (body) => {
+  const unknown = findUnknownField(body, ['name', 'size', 'type']);
+  if (unknown) return `حقل غير معروف: ${unknown}`;
+
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name) return 'اسم الملف مطلوب.';
+  if (name.length > 200) return 'اسم الملف أطول من الحد المسموح (200 حرف).';
+
+  const size = Number(body?.size);
+  if (!Number.isFinite(size) || size <= 0) return 'حجم الملف لازم يكون رقم أكبر من صفر.';
+  if (size > MAX_ATTACHMENT_BYTES) {
+    return `حجم الملف أكبر من الحد المسموح (${Math.round(MAX_ATTACHMENT_BYTES / (1024 * 1024))} ميجا).`;
+  }
+
+  const type = String(body?.type || '').trim().toLowerCase();
+  if (!ALL_ATTACHMENT_TYPES.has(type)) return `نوع الملف غير مسموح: ${type || 'فاضي'}.`;
+
+  return null;
+};
+
+// تحقق من مصفوفة المرفقات اللي جاية مع الرسالة: الشكل والحجم والنوع والمفتاح.
+const validateAttachments = (value) => {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) return 'attachments لازم تكون مصفوفة.';
+  if (value.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return `أقصى عدد مرفقات في الرسالة الواحدة ${MAX_ATTACHMENTS_PER_MESSAGE}.`;
+  }
+
+  for (const item of value) {
+    const unknown = findUnknownField(item, ['key', 'name', 'size', 'type']);
+    if (unknown) return `حقل غير معروف في المرفق: ${unknown}`;
+
+    const key = typeof item?.key === 'string' ? item.key.trim() : '';
+    if (!BRIDGE_KEY_PATTERN.test(key)) return 'مفتاح المرفق مش تابع للجسر أو شكله غير صالح.';
+
+    const metaError = validateAttachmentMeta({
+      name: item?.name,
+      size: item?.size,
+      type: item?.type
+    });
+    if (metaError) return metaError;
+  }
+
+  return null;
+};
+
+// بعد التحقق الشكلي بنتأكد من R2 نفسه: الملف موجود؟ وحجمه ونوعه زي ما العميل قال؟
+// كده مفيش مرفق وهمي ولا حجم مكبّر مكتوب في الداتابيز بس.
+const resolveAttachments = async (value) => {
+  const list = Array.isArray(value) ? value : [];
+  if (!list.length) return [];
+
+  const resolved = [];
+  for (const item of list) {
+    const key = String(item.key).trim();
+    const meta = await headFile(key, BRIDGE_BUCKET);
+    if (!meta) {
+      const error = new Error(`المرفق مش موجود على التخزين: ${key}`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const declaredSize = Number(item.size);
+    if (meta.size && Math.abs(meta.size - declaredSize) > 1) {
+      const error = new Error(`حجم المرفق على التخزين (${meta.size}) مش مطابق للحجم المُعلن (${declaredSize}).`);
+      error.statusCode = 400;
+      throw error;
+    }
+
+    const storedType = String(meta.contentType || '').toLowerCase();
+    if (storedType && storedType !== String(item.type).toLowerCase()) {
+      const error = new Error('نوع المرفق على التخزين مش مطابق للنوع المُعلن.');
+      error.statusCode = 400;
+      throw error;
+    }
+
+    resolved.push({
+      key,
+      name: String(item.name).trim(),
+      size: meta.size || declaredSize,
+      type: storedType || String(item.type).trim().toLowerCase()
+    });
+  }
+
+  return resolved;
+};
+
+// منطق التوقيع المشترك بين مسار الأداة (bridgeAuth) ومسار الصفحة (adminAuth).
+const presignUpload = async (req, res) => {
+  try {
+    const metaError = validateAttachmentMeta(req.body);
+    if (metaError) return res.status(400).json({ message: metaError });
+
+    const name = String(req.body.name).trim();
+    const type = String(req.body.type).trim().toLowerCase();
+    const folder = folderForType(type);
+    const key = `${BRIDGE_KEY_PREFIX}${folder}/${crypto.randomUUID()}-${sanitizeFileName(name)}`;
+
+    const { signedUrl } = await getPreSignedUrlForUpload(key, type, '', BRIDGE_BUCKET);
+
+    res.status(200).json({
+      message: 'تم تجهيز رابط الرفع.',
+      key,
+      uploadUrl: signedUrl,
+      expiresIn: PRESIGN_EXPIRES_SECONDS
+    });
+  } catch (error) {
+    console.error('Error creating bridge upload URL:', error);
+    res.status(500).json({ message: 'فشل تجهيز رابط الرفع.' });
+  }
+};
+
+// رابط تنزيل موقّع لمفتاح واحد. نفس التحقق من البادئة قبل التوقيع.
+const presignDownload = async (req, res) => {
+  try {
+    const key = typeof req.query.key === 'string' ? req.query.key.trim() : '';
+    if (!BRIDGE_KEY_PATTERN.test(key)) {
+      return res.status(400).json({ message: 'مفتاح المرفق مش تابع للجسر أو شكله غير صالح.' });
+    }
+
+    const name = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const url = await getPreSignedUrlForDownload(key, {
+      bucket: BRIDGE_BUCKET,
+      expiresIn: PRESIGN_EXPIRES_SECONDS,
+      downloadName: name || key.split('/').pop()
+    });
+
+    res.status(200).json({ message: 'تم تجهيز رابط التنزيل.', url, expiresIn: PRESIGN_EXPIRES_SECONDS });
+  } catch (error) {
+    console.error('Error creating bridge download URL:', error);
+    res.status(500).json({ message: 'فشل تجهيز رابط التنزيل.' });
+  }
+};
+
+// POST /bridge/attachments/presign — الأداة بتطلب رابط رفع قبل ما ترفع الملف.
+export const presignAttachment = presignUpload;
+
+// POST /bridge/attachments/admin-presign — نفس الحاجة لصفحة الأدمن.
+export const presignAttachmentAdmin = presignUpload;
+
+// GET /bridge/attachments/url?key=&name= — رابط تنزيل للأداة.
+export const getAttachmentUrl = presignDownload;
+
+// GET /bridge/attachments/admin-url?key=&name= — رابط تنزيل للصفحة.
+export const getAttachmentUrlAdmin = presignDownload;
+
+// GET /bridge/messages/:id — رسالة واحدة للأداة، عشان تقدر تنزّل مرفقاتها.
+export const getMessageById = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ message: 'id الرسالة غير صالح.' });
+    }
+
+    const bridgeMessage = await BridgeMessage.findById(id).lean();
+    if (!bridgeMessage) return res.status(404).json({ message: 'الرسالة غير موجودة.' });
+
+    res.status(200).json({ message: 'تم جلب الرسالة.', bridgeMessage });
+  } catch (error) {
+    console.error('Error reading bridge message:', error);
+    res.status(500).json({ message: 'فشل جلب الرسالة.' });
+  }
+};
+
+// ---------------------------------------------------------------------------
 // مسارات الوكيل (Copilot) — كلها محمية بـbridgeAuth، والتوكن هو اللي بيحدد مين بيكلم.
 // ---------------------------------------------------------------------------
 
@@ -75,6 +307,16 @@ export const askAgent = async (req, res) => {
     const sourceError = validateSource(source);
     if (sourceError) return res.status(400).json({ message: sourceError });
 
+    const attachmentsError = validateAttachments(req.body.attachments);
+    if (attachmentsError) return res.status(400).json({ message: attachmentsError });
+
+    let attachments = [];
+    try {
+      attachments = await resolveAttachments(req.body.attachments);
+    } catch (error) {
+      return res.status(error.statusCode || 500).json({ message: error.message || 'فشل التحقق من المرفقات.' });
+    }
+
     // لو الرسالة رد، لازم الأصل يكون موجود فعلاً — وإلا replyTo هيبقى رابط ميت.
     if (replyTo) {
       const original = await BridgeMessage.exists({ _id: replyTo });
@@ -86,7 +328,8 @@ export const askAgent = async (req, res) => {
       source: source || 'instinct',
       text: text.trim(),
       status: 'new',
-      replyTo: replyTo || null
+      replyTo: replyTo || null,
+      attachments
     });
 
     // إشعار لحظي لصفحة الأدمن. بنستنى الـtrigger (await) لأن على Vercel الـfunction
@@ -166,6 +409,16 @@ export const replyToMessage = async (req, res) => {
     const sourceError = validateSource(req.body?.source);
     if (sourceError) return res.status(400).json({ message: sourceError });
 
+    const attachmentsError = validateAttachments(req.body.attachments);
+    if (attachmentsError) return res.status(400).json({ message: attachmentsError });
+
+    let attachments = [];
+    try {
+      attachments = await resolveAttachments(req.body.attachments);
+    } catch (error) {
+      return res.status(error.statusCode || 500).json({ message: error.message || 'فشل التحقق من المرفقات.' });
+    }
+
     const original = await BridgeMessage.findById(id);
     if (!original) return res.status(404).json({ message: 'الرسالة الأصلية غير موجودة.' });
 
@@ -175,7 +428,8 @@ export const replyToMessage = async (req, res) => {
       source: req.body.source || 'instinct',
       text: req.body.text.trim(),
       status: 'new',
-      replyTo: original._id
+      replyTo: original._id,
+      attachments
     });
 
     original.status = 'answered';
@@ -200,7 +454,9 @@ export const getMessages = async (req, res) => {
     const page = Math.max(Number(req.query.page) || 1, 1);
     const limit = Math.min(Number(req.query.limit) || DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE);
 
-    if (Number.isNaN(Number(req.query.page)) || Number.isNaN(Number(req.query.limit))) {
+    // بنرفض بس لما القيمة تتبعت وتبقى مش رقم؛ غيابها معناه القيمة الافتراضية.
+    if ((req.query.page !== undefined && Number.isNaN(Number(req.query.page))) ||
+        (req.query.limit !== undefined && Number.isNaN(Number(req.query.limit)))) {
       return res.status(400).json({ message: 'page و limit لازم يكونوا أرقام.' });
     }
 
@@ -259,6 +515,16 @@ export const sendMessage = async (req, res) => {
     const sourceError = validateSource(source);
     if (sourceError) return res.status(400).json({ message: sourceError });
 
+    const attachmentsError = validateAttachments(req.body.attachments);
+    if (attachmentsError) return res.status(400).json({ message: attachmentsError });
+
+    let attachments = [];
+    try {
+      attachments = await resolveAttachments(req.body.attachments);
+    } catch (error) {
+      return res.status(error.statusCode || 500).json({ message: error.message || 'فشل التحقق من المرفقات.' });
+    }
+
     if (replyTo) {
       const original = await BridgeMessage.findById(replyTo);
       if (!original) return res.status(404).json({ message: 'الرسالة الأصلية غير موجودة.' });
@@ -272,7 +538,8 @@ export const sendMessage = async (req, res) => {
       source: source || 'instinct',
       text: text.trim(),
       status: 'new',
-      replyTo: replyTo || null
+      replyTo: replyTo || null,
+      attachments
     });
 
     await notifyBridge({ type: 'created', role: 'me', source: bridgeMessage.source, id: String(bridgeMessage._id) });
