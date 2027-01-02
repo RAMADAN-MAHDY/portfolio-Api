@@ -75,7 +75,9 @@ const validateReplyTo = (value) => {
 const BRIDGE_BUCKET = process.env.R2_BRIDGE_BUCKET || R2_BUCKET_NAME;
 const BRIDGE_KEY_PREFIX = process.env.R2_BRIDGE_BUCKET ? '' : 'switch/';
 const MAX_ATTACHMENTS_PER_MESSAGE = 5;
-const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+// سقف المرفق الواحد. الرفع المباشر برابط موقّع ما بيعدّيش على الـfunction،
+// فالسقف هنا حماية من ملفات ضخمة بالغلط مش حد تقني في Vercel.
+const MAX_ATTACHMENT_BYTES = 200 * 1024 * 1024;
 const PRESIGN_EXPIRES_SECONDS = 3600;
 // سقف الرفع عن طريق السيرفر أقل بكتير من سقف المرفق نفسه: Vercel بيرفض أي طلب
 // أكبر من 4.5 ميجا قبل ما يوصل للـfunction أصلاً، فبنرفض إحنا عند 4 ميجا برسالة
