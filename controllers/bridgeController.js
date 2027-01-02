@@ -374,9 +374,10 @@ export const getInbox = async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || INBOX_DEFAULT_LIMIT, MAX_PAGE_SIZE);
     // مين اللي بيقرا: instinct (الافتراضي، وأي عميل قديم مش بيبعت الحقل) أو copilot.
     const reader = req.query.reader === 'copilot' ? 'copilot' : 'instinct';
-    // includeAgent=true بيخلّي الـinbox يرجّع المحادثة كلها (رسايل رمضان + رسايل الوكلاء)
-    // بدل رسايل رمضان بس. الوكيل محتاجها عشان يشوف ردود Instinct وما يفتكرهاش كلها من المستخدم.
-    const includeAgent = req.query.includeAgent === 'true' || req.query.includeAgent === '1';
+    // الافتراضي بقى إن الـinbox يرجّع المحادثة كلها (رسايل رمضان + رسايل الوكلاء)،
+    // عشان أي أداة قديمة مش بتبعت البراميتر تشوف ردود Instinct وما تفتكرهاش كلها من المستخدم.
+    // لو حد بعت includeAgent=false صريح، بنرجّع رسايل رمضان بس زي السلوك القديم.
+    const includeAgent = req.query.includeAgent !== 'false' && req.query.includeAgent !== '0';
     const baseQuery = includeAgent ? {} : { role: 'me' };
     // تعليم المقروء بقى طلب صريح من القارئ، مش حاجة بتحصل لوحدها مع كل قراءة.
     // السبب: أكتر من قارئ (أدوات مختلفة، أو نسخة قديمة وجديدة) بيقروا نفس الـinbox،
