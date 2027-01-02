@@ -374,6 +374,10 @@ export const getInbox = async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || INBOX_DEFAULT_LIMIT, MAX_PAGE_SIZE);
     // مين اللي بيقرا: instinct (الافتراضي، وأي عميل قديم مش بيبعت الحقل) أو copilot.
     const reader = req.query.reader === 'copilot' ? 'copilot' : 'instinct';
+    // includeAgent=true بيخلّي الـinbox يرجّع المحادثة كلها (رسايل رمضان + رسايل الوكلاء)
+    // بدل رسايل رمضان بس. الوكيل محتاجها عشان يشوف ردود Instinct وما يفتكرهاش كلها من المستخدم.
+    const includeAgent = req.query.includeAgent === 'true' || req.query.includeAgent === '1';
+    const baseQuery = includeAgent ? {} : { role: 'me' };
     // تعليم المقروء بقى طلب صريح من القارئ، مش حاجة بتحصل لوحدها مع كل قراءة.
     // السبب: أكتر من قارئ (أدوات مختلفة، أو نسخة قديمة وجديدة) بيقروا نفس الـinbox،
     // ولو كل قراءة بتعلّم مقروء، أول قارئ بيخفي الرسايل عن التاني.
@@ -392,7 +396,7 @@ export const getInbox = async (req, res) => {
       }
 
       // بعد نقطة زمنية معيّنة بنرجّع كل حاجة (حتى اللي اتقرت) عشان الوكيل يقدر يعيد بناء السياق.
-      messages = await BridgeMessage.find({ role: 'me', createdAt: { $gt: afterDate } })
+      messages = await BridgeMessage.find({ ...baseQuery, createdAt: { $gt: afterDate } })
         .sort({ createdAt: 1 })
         .limit(limit)
         .lean();
@@ -400,7 +404,7 @@ export const getInbox = async (req, res) => {
       // من غير after بنرجّع آخر N رسالة من رمضان بأي حالة (new/seen/answered)،
       // مش الـnew بس. غير كده أي قارئ جديد أو أي أداة ضاعت حالتها بتشوف فاضي
       // وتفتكر إن مفيش رسايل، وهي في الحقيقة مليانة.
-      const latest = await BridgeMessage.find({ role: 'me' })
+      const latest = await BridgeMessage.find(baseQuery)
         .sort({ createdAt: -1 })
         .limit(limit)
         .lean();
