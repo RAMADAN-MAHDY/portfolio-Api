@@ -23,6 +23,31 @@ const s3Client = new S3Client({
   },
 });
 
+// باكِت البريدج ليه مفاتيحه الخاصة: ده باكِت تاني على نفس الأكونت، ومفتاحه
+// مقصور عليه، فلو استخدمنا مفاتيح المشروع عليه الطلبات هتترفض. لو المتغيرات
+// مش مسجّلة بنرجع لعميل المشروع زي الأول، فالسلوك القديم ما بيتغيرش.
+const R2_BRIDGE_BUCKET_NAME = process.env.R2_BRIDGE_BUCKET || '';
+const R2_BRIDGE_ACCESS_KEY = process.env.R2_BRIDGE_ACCESS_KEY;
+const R2_BRIDGE_SECRET_KEY = process.env.R2_BRIDGE_SECRET_KEY;
+
+const bridgeClientConfigured = Boolean(R2_BRIDGE_ACCESS_KEY && R2_BRIDGE_SECRET_KEY);
+
+const bridgeS3Client = bridgeClientConfigured
+  ? new S3Client({
+      region: 'auto',
+      endpoint: process.env.R2_BRIDGE_ENDPOINT || R2_ENDPOINT,
+      credentials: {
+        accessKeyId: R2_BRIDGE_ACCESS_KEY,
+        secretAccessKey: R2_BRIDGE_SECRET_KEY,
+      },
+    })
+  : s3Client;
+
+// كل دالة بتاخد باكِت: بنختار العميل حسب الباكِت، مش حسب نوع العملية.
+const clientForBucket = (bucket) => (
+  R2_BRIDGE_BUCKET_NAME && bucket === R2_BRIDGE_BUCKET_NAME ? bridgeS3Client : s3Client
+);
+
 // bucketName اختياري زي getPreSignedUrlForUpload: مرفقات الجسر ليها باكِت
 // (أو بادئة) مختلفة، وباقي الاستخدامات القديمة بتفضل على R2_BUCKET_NAME.
 const uploadFile = async (fileBuffer, fileName, contentType, folder = '', bucketName = R2_BUCKET_NAME) => {
@@ -35,7 +60,7 @@ const uploadFile = async (fileBuffer, fileName, contentType, folder = '', bucket
   };
 
   try {
-    await s3Client.send(new PutObjectCommand(uploadParams));
+    await clientForBucket(bucketName).send(new PutObjectCommand(uploadParams));
     return key;
   } catch (error) {
     console.error('Error uploading file to R2:', error);
@@ -55,7 +80,7 @@ const getPreSignedUrlForUpload = async (fileName, contentType, folder = '', buck
 
   try {
     const command = new PutObjectCommand(uploadParams);
-    const signedUrl = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
+    const signedUrl = await getSignedUrl(clientForBucket(bucketName), command, { expiresIn: 3600 });
     return { signedUrl, key };
   } catch (error) {
     console.error('Error generating pre-signed URL:', error);
@@ -93,7 +118,7 @@ const getPreSignedUrlForDownload = async (key, { bucket = R2_BUCKET_NAME, expire
 
   try {
     const command = new GetObjectCommand(params);
-    const signedUrl = await getSignedUrl(s3Client, command, { expiresIn });
+    const signedUrl = await getSignedUrl(clientForBucket(bucket), command, { expiresIn });
     return signedUrl;
   } catch (error) {
     console.error('Error generating download pre-signed URL:', error);
@@ -105,7 +130,7 @@ const getPreSignedUrlForDownload = async (key, { bucket = R2_BUCKET_NAME, expire
 // بدل ما نثق في بيانات جاية من برّه. بيرجّع null لو الملف مش موجود.
 const headFile = async (key, bucket = R2_BUCKET_NAME) => {
   try {
-    const response = await s3Client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
+    const response = await clientForBucket(bucket).send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
     return {
       size: Number(response.ContentLength) || 0,
       contentType: response.ContentType || '',
@@ -135,7 +160,7 @@ const setBucketCors = async (origins, bucket = R2_BUCKET_NAME) => {
     },
   });
 
-  await s3Client.send(command);
+  await clientForBucket(bucket).send(command);
 };
 
 const deleteFile = async (fileName) => {
@@ -155,6 +180,7 @@ const deleteFile = async (fileName) => {
 
 export {
   uploadFile,
+  R2_BRIDGE_BUCKET_NAME,
   deleteFile,
   getPreSignedUrlForUpload,
   getPreSignedUrlForDownload,
